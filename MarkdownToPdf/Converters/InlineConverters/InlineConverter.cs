@@ -349,7 +349,7 @@ internal class InlineConverter : IInlineConverter
         {
             path += Path.DirectorySeparatorChar;
         }
-        path += lnk.Url;
+        path += System.Uri.UnescapeDataString(lnk.Url);
 
         var img = OutputParagraph.AddImage(path);
         if (img == null) return;
@@ -385,6 +385,38 @@ internal class InlineConverter : IInlineConverter
         catch (ArgumentException e)
         {
             Parent.Owner.OnWarningIssued(this, "Dimension", e.Message + $", line {lnk.Line}");
+        }
+
+        // Auto-scale large images to fit the page width
+        try
+        {
+            using (var image = SixLabors.ImageSharp.Image.Load(path))
+            {
+                double hRes, vRes;
+                if (img.Resolution != 0)
+                {
+                    hRes = img.Resolution;
+                    vRes = img.Resolution;
+                }
+                else
+                {
+                    hRes = image.Metadata.HorizontalResolution > 0 ? image.Metadata.HorizontalResolution : 96.0;
+                    vRes = image.Metadata.VerticalResolution > 0 ? image.Metadata.VerticalResolution : 96.0;
+                }
+
+                var currentWidth = img.Width.IsEmpty ? (double)image.Width * 72.0 / hRes : img.Width.Point;
+
+                if (currentWidth > Parent.Width)
+                {
+                    img.Width = Unit.FromPoint(Parent.Width);
+                    var aspect = ((double)image.Width / hRes) / ((double)image.Height / vRes);
+                    img.Height = Unit.FromPoint(Parent.Width / aspect);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Parent.Owner.OnWarningIssued(this, "Image", "Error checking/scaling image size: " + ex.Message);
         }
 
         if (MarkdigTreeHelper.IsOnlyBlockElement(lnk))
@@ -429,20 +461,6 @@ internal class InlineConverter : IInlineConverter
                             }
                         }
                     }
-
-                    //using (System.Drawing.Image bitmapImage = System.Drawing.Image.FromFile(path))
-                    //{
-                    //    if (!img.Width.IsEmpty)
-                    //    {
-                    //        var aspect = (double)bitmapImage.Width / bitmapImage.HorizontalResolution / ((double)bitmapImage.Height / bitmapImage.VerticalResolution);
-
-                    //        OutputParagraph.Format?.SpaceAfter -= img.Width / aspect;
-                    //    }
-                    //    else
-                    //    {
-                    //        OutputParagraph.Format?.SpaceAfter -= Unit.FromInch((double)bitmapImage.Height / bitmapImage.VerticalResolution);
-                    //    }
-                    //}
                 }
                 catch (OutOfMemoryException) { Parent.Owner.OnWarningIssued(this, "Image", "Read error: " + lnk.Url); }
                 catch (FileNotFoundException) { Parent.Owner.OnWarningIssued(this, "Image", "FileNotFound: " + lnk.Url); }
